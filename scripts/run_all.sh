@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Regenerates every result, figure and the docs data from scratch (~1 h on an M3 with MPS).
+# Regenerates the first-pass results and figures and the docs data (about 54 min of compute on an
+# M3 with MPS; timings in README.md). The follow-up runs have their own scripts, listed there too.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source .venv/bin/activate
