@@ -308,8 +308,7 @@ tests/          pytest suite
 results/        JSON written by the scripts (+ small .npz with weights)
 figures/        PNGs written by plot_*.py
 docs/           static site (index.html + data.js), deployed by .github/workflows/pages.yml
-notes/          log.md (dated decisions, expectations vs. outcomes), progress.md (status),
-                branches_report.md (remote branches: merged or not, commit authors)
+notes/          log.md (dated decisions, expectations vs. outcomes), progress.md (status)
 ```
 
 ## Citation
