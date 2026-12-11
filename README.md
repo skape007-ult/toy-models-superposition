@@ -2,8 +2,9 @@
 
 A from-scratch reproduction of Elhage et al. (2022), *Toy Models of Superposition*
 ([transformer-circuits.pub/2022/toy_model](https://transformer-circuits.pub/2022/toy_model/index.html)),
-in PyTorch on an Apple M3 laptop. Every number below is read from `results/*.json`, every figure is
-produced by a script in `scripts/`, and `scripts/run_all.sh` regenerates all of it (about 90 minutes on an M3).
+in PyTorch on an Apple M3 laptop. Every result below is read from `results/*.json` and every figure is
+produced by a script in `scripts/`. `scripts/run_all.sh` regenerates the first pass of all five phases
+(about 54 minutes of compute on an M3); the follow-up runs have their own scripts (see [Reproduction](#reproduction)).
 Interactive view of the Phase 1 and Phase 3 results: [docs/index.html](docs/index.html) (static, no CDNs).
 
 ## Summary
@@ -16,18 +17,49 @@ Interactive view of the Phase 1 and Phase 3 results: [docs/index.html](docs/inde
 | 4 | |x| task, n=100, m=40 neurons | 40/40 neurons monosemantic at S=0, 0/40 at S=0.99; switch between S=0.9 and 0.97 | Matches |
 | 5 | SAE (dict 20) on the Phase 1 hidden activations | Recovers 9/9, 10/10, 10/11 true features at S=0.9/0.97/0.99 (cos>0.9); only 2/5 at S=0 (dense data not identifiable) | Extension; consistent with SAE premise |
 
-Compute: MPS was chosen over CPU after a benchmark on identical data (loss trajectories agree to
-1e-7 relative; 5.8 vs 3.3 steps/s on the Phase 3 config). Wall-clock for all phases is about 79 minutes, of which Phase 2 (2700 tiny models on
-CPU plus the Monte-Carlo theory step) is 58.
+Compute: MPS was chosen over CPU after a benchmark on identical data (`results/benchmark.json`). The
+largest relative loss difference is 2.2e-7 on the Phase 1-sized config and 9.1e-8 on the Phase 3-sized one;
+speed is equal on the first (114 steps/s) and 5.8 vs 3.3 steps/s on the second.
+
+Run time: the first pass adds up to about 54 minutes, and the follow-up runs to about 76 more. These are
+sums of separately timed phases, some of which ran at the same time on one laptop, not one timed end-to-end run.
+
+| part | minutes | source |
+|---|---|---|
+| benchmark | 0.9 | `results/benchmark.json` |
+| Phase 1 | 3.8 | `results/phase1.json` |
+| Phase 2, 2700 trained models (CPU) | about 22.5 | `notes/log.md` (7.5 min per seed) |
+| Phase 2, theory step (MPS) | 9.7 | `results/phase2.json` |
+| Phase 3 | 15.8 | `results/phase3_chunks/*.json` |
+| Phase 4 | about 0.8 | `notes/log.md` (23 s per seed) |
+| Phase 5 | 0.8 | `results/phase5_sae.json` |
+| **first pass** | **about 54** | |
+| Phase 1 convergence rerun | 18.9 | `results/phase1_convergence.json` |
+| Phase 3 convergence rerun | 40.1 | `results/phase3_conv_chunks/*.json` |
+| n=3, m=2 diagram (CPU) | 17.2 | `results/phase2_n3m2.json` |
+| **follow-up runs** | **about 76** | |
 
 ## Reproduction
 
 ```bash
 uv venv --python 3.12 .venv && source .venv/bin/activate
 uv pip install -r requirements.txt
-pytest -q                      # 8 tests: shapes, sparsity statistics, hand-computed loss, metrics, top-m sanity check, D_i and m/‖W‖²_F definitions, Phase 2 r/24 theory loss
-scripts/run_all.sh             # benchmark + all phases + docs data
+pytest -q                      # 8 tests: shapes, sparsity statistics, hand-computed loss, metrics, top-m sanity check,
+                               # D_i and m/‖W‖²_F definitions, Phase 2 r/24 theory loss
+scripts/run_all.sh             # tests + benchmark + first pass of all phases + docs data
 ```
+
+`run_all.sh` does not include the follow-up runs. They are:
+
+```bash
+python scripts/phase1_convergence.py   # results/phase1_convergence.json
+python scripts/phase2_samesign.py      # results/phase2_samesign.json (reads results/phase2.json)
+python scripts/phase2_n3m2.py          # results/phase2_n3m2.json
+python scripts/phase3_convergence.py   # results/phase3_convergence.json
+```
+
+Phase 3 and the two convergence scripts reuse finished work they find in `results/` (the committed
+`phase3_chunks/`, `phase3_conv_chunks/` and `phase1_convergence.json`). Move those aside first to retrain.
 
 Individual phases: `python scripts/phase1.py`, `phase3.py`, `phase2.py [GRID] [SEEDS] [STEPS]`,
 `phase4.py`, `phase5_sae.py`; each has a matching `plot_*.py` that only reads JSON. `TMS_DEVICE=cpu`
@@ -80,8 +112,10 @@ S=0.999 with 5× and 20× the steps does not change it.
 | 50 000 | 16, 14, 13 | 17, 17, 17 | 1.08e-06 |
 | 200 000 | 13, 14, 14 | 19, 18, 18 | 1.01e-06 |
 
-The number of fully represented features stays at 13–14; what grows slowly is the number of
-*weakly* represented ones (norm between 0.1 and 0.5), and the loss falls by 18 %. So the
+The number of fully represented features does not grow steadily with training: it is 12–13 at 10k
+steps, 13–16 at 50k and 13–14 at 200k. The 16 is a single seed (seed 0 at 50k); the separate 200k run of
+that seed has 13. What does grow is the number with norm above 0.1 (16–17 at 10k, 18–19 at 200k), and the mean
+loss falls by 18 %. So the
 shortfall is not a 10k-step artefact: with importance 0.7^i the six or seven least important
 features (importance below 0.01) are kept at partial norm. The difference from the paper's panel
 therefore more likely comes from a different importance curve or threshold convention than from
@@ -167,8 +201,10 @@ feature's dimensionality `D_i = ‖W_i‖² / Σ_j(Ŵ_i·W_j)²`.
 
 **Matches the paper.** The curve is 1.00 up to 1/(1−S) ≈ 1.3, drops steeply, and sits on a flat
 plateau at 0.50–0.52 for 1/(1−S) ∈ [2.3, 3.7] in all three seeds (seed-to-seed std ≤ 0.004). The
-per-feature scatter in that range is a single sharp band at D_i = 1/2: the model represents 38
-features as 19 antipodal pairs and drops the other 162 (D_i = 0). This is the "sticky" digon plateau.
+per-feature scatter in that range is a sharp band at D_i = 1/2: at 14 of the 15 plateau points
+(5 sparsities × 3 seeds) the model represents 38 features (‖W_i‖ > 0.5) as 19 antipodal pairs and drops
+the other 162 (D_i ≈ 0). The exception is seed 2 at the sparse edge, 1/(1−S) = 3.67, with 39 features, of
+which 34 form 17 pairs and 5 are at D_i ≈ 0.40. This is the "sticky" digon plateau.
 
 **Partially matches.** 2/5 (pentagons) is a shoulder rather than a plateau: for 1/(1−S) ∈ [4.1, 4.6]
 the per-feature bands sit at ≈0.40 and ≈0.44 and the curve lingers near 0.39–0.43 for two sweep
@@ -254,7 +290,8 @@ SAE find the true basis.
 - Training data is sampled on the training device with a seeded device generator, so CPU and MPS runs
   are each reproducible but do not see identical data streams. The benchmark compares them on identical CPU-sampled data.
 - 10k steps for every phase in the first pass. Follow-up runs at 5× (Phase 3) and 5×/20× (Phase 1,
-  S=0.999) did not change the Phase 1 count or the Phase 3 plateau structure, so neither is a
+  S=0.999) did not bring the Phase 1 count near 20 (at most 16, in one seed at 5×) or change the
+  Phase 3 plateau structure, so neither is a
   10k-step convergence effect as far as these runs show.
 - Phase 3 uses n=200, m=20; the paper's figure uses a comparable but not identical configuration, and
   the exact numeric plateau extents are not expected to transfer.
@@ -271,7 +308,7 @@ tests/          pytest suite
 results/        JSON written by the scripts (+ small .npz with weights)
 figures/        PNGs written by plot_*.py
 docs/           static site (index.html + data.js), deployed by .github/workflows/pages.yml
-notes/          log.md (dated decisions, expectations vs. outcomes), progress.md (resume point)
+notes/          log.md (dated decisions, expectations vs. outcomes), progress.md (status)
 ```
 
 ## Citation
